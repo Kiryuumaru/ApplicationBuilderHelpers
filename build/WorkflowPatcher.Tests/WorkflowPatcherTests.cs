@@ -76,7 +76,7 @@ public sealed class WorkflowPatcherTests
             name: Publish - application_builder_helpers (ApplicationBuilderHelpersPublish)
             runs-on: ${{ fromJson(needs.PRE_SETUP.outputs.NUKE_PRE_SETUP_APPLICATIONBUILDERHELPERSPUBLISH_RUNS_ON) }}
             permissions:
-              contents: read
+              contents: write
               packages: write
               id-token: write
             steps:
@@ -333,7 +333,7 @@ public sealed class WorkflowPatcherTests
                   labels: ubuntu-22.04
                 if: "github.event_name == 'push' && (! failure())"
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                 steps:
@@ -377,7 +377,7 @@ public sealed class WorkflowPatcherTests
                   ubuntu-22.04
                 if: "github.event_name == 'push' && (! failure())"
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                 steps:
@@ -407,7 +407,7 @@ public sealed class WorkflowPatcherTests
                 runs-on: ubuntu-22.04
                 if: "! failure()"
                 permissions:
-                  contents: read
+                  contents: write
                   id-token: write
                 steps:
                 - id: NUKE_RUN
@@ -429,7 +429,7 @@ public sealed class WorkflowPatcherTests
                 runs-on: ubuntu-22.04
                 if: "! failure()"
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                   actions: read
@@ -471,11 +471,11 @@ public sealed class WorkflowPatcherTests
                 runs-on: ubuntu-22.04
                 if: "! failure()"
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                 steps:
@@ -576,7 +576,7 @@ public sealed class WorkflowPatcherTests
                 runs-on: ubuntu-22.04
                 if: "! failure()"
                 permissions:
-                  contents: read
+                  contents: write
                   packages: write
                   id-token: write
                 steps:
