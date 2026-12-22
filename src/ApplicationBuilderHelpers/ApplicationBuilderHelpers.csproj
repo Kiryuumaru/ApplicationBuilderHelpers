@@ -39,7 +39,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="AbsolutePathHelpers" Version="0.3.171" />
+		<PackageReference Include="AbsolutePathHelpers" Version="0.3.174" />
 		<PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
 		<PackageReference Include="System.Text.Json" Version="11.0.1" />
