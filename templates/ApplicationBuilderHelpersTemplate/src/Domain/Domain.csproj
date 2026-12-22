@@ -3,6 +3,7 @@
 	<ItemGroup>
 		<PackageReference Include="ApplicationBuilderHelpers" Version="4.1.134" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
+		<PackageReference Include="YamlDotNet" Version="18.1.2" />
 	</ItemGroup>
 
 	<ItemGroup>
