@@ -18,10 +18,10 @@
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.10.0" />
     <!-- Peer dependency of GitHubActionsTestLogger in MTP mode (recommended latest). -->
     <PackageReference Include="Microsoft.Testing.Platform" Version="2.4.0" />
-    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.12" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.12" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.22.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.26.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.0" />
     <!-- xunit.v3 4.0.0 defaults to MTP v2 (depends on xunit.v3.mtp-v2), so base package stays. -->
     <PackageReference Include="xunit.v3" Version="4.0.0" />
