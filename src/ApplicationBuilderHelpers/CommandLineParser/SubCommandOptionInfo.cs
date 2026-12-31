@@ -38,6 +38,10 @@ internal class SubCommandOptionInfo
 
     public bool IsInherited { get; set; }
 
+    internal object? GlobalGroupToken { get; set; }
+
+    internal bool IsBuiltInHelp { get; set; }
+
     public bool IsFlag => PropertyType == typeof(bool) || PropertyType == typeof(bool?);
 
     public bool SupportsNegation => IsFlag && LongName != null;

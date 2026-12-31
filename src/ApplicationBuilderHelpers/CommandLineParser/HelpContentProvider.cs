@@ -32,9 +32,10 @@ internal sealed class HelpContentProvider(
         var baseCommandOptions = new List<SubCommandOptionInfo>();
         var globalOptions = new List<SubCommandOptionInfo>();
 
-        if (_rootCommand?.Options.Count > 0)
+        var rootOptions = _rootCommand?.BindableOptions ?? [];
+        if (rootOptions.Count > 0)
         {
-            foreach (var option in _rootCommand.Options)
+            foreach (var option in rootOptions)
             {
                 if (option.LongName == "help" && option.IsGlobal)
                 {
@@ -146,7 +147,7 @@ internal sealed class HelpContentProvider(
         if (!string.IsNullOrEmpty(commandInfo.FullCommandName))
             usage.Append($" {commandInfo.FullCommandName}");
 
-        if (commandInfo.AllOptions.Count > 0)
+        if (commandInfo.BindableOptions.Count > 0)
             usage.Append(" [OPTIONS]");
 
         if (commandInfo.Children.Count > 0)
@@ -305,7 +306,7 @@ internal sealed class HelpContentProvider(
     {
         var seenOptions = new HashSet<string>();
 
-        foreach (var option in commandInfo.AllOptions)
+        foreach (var option in commandInfo.BindableOptions)
         {
             var signature = option.GetDisplayName();
             if (seenOptions.Add(signature))
@@ -477,7 +478,7 @@ internal sealed class HelpContentProvider(
             return commandInfo.CommandParts[^2];
         }
 
-        var hierarchyOption = commandInfo.AllOptions.FirstOrDefault(IsHierarchySpecificOption);
+        var hierarchyOption = commandInfo.BindableOptions.FirstOrDefault(IsHierarchySpecificOption);
         return hierarchyOption?.OwnerCommand?.Name
             ?? hierarchyOption?.BindTarget?.Name
             ?? commandInfo.Parent?.Name;

@@ -4,13 +4,14 @@ namespace ApplicationBuilderHelpers.Test.Cli.UnitTest.HumanFlow;
 
 /// <summary>
 /// Root-valued option scope: the concrete root (<c>MainCommand</c>) and
-/// <c>test</c> both declare <c>--config</c>/<c>-c</c>, while
-/// <c>enum-test</c> and <c>enum-limited</c> extend <c>Command</c> directly
-/// and do not. A root-first valued option, flag, or short form ahead of a
-/// non-owning leaf stays <c>Unknown option</c> (exit 2) with the leaf-scoped
-/// dual footer and empty stdout; response-file expansion, leaf-first order,
-/// and trailing help/version keep the same verdict. Owning leaves, the root
-/// itself, and global options still bind (exit 0).
+/// <c>test</c> both declare <c>--config</c>/<c>-c</c> as distinct local
+/// declarations, while <c>enum-test</c> and <c>enum-limited</c> extend
+/// <c>Command</c> directly and do not. A root-first valued option, flag, or
+/// short form ahead of a non-owning leaf or a leaf with a distinct local
+/// declaration stays <c>Unknown option</c> (exit 2) with the leaf-scoped dual
+/// footer and empty stdout; response-file expansion, leaf-first order, and
+/// trailing help/version keep the same verdict. The root itself, leaf-first
+/// usage, and global options still bind (exit 0).
 /// </summary>
 public class RootValuedOptionLeafScopeTests : CliTestBase
 {
@@ -150,15 +151,16 @@ public class RootValuedOptionLeafScopeTests : CliTestBase
     }
 
     [Fact]
-    public async Task RootValuedOption_BeforeOwningLeaf_Binds()
+    public async Task RootValuedOption_BeforeLeafWithDistinctDeclaration_ReportsUnknownOption()
     {
         var result = await Runner.RunAsync("--config=x.json", "test", "mytarget");
 
-        CliTestAssertions.AssertSuccess(result);
-        CliTestAssertions.AssertExitCode(result, 0);
-        CliTestAssertions.AssertOutputContains(result, "Running test on target: mytarget");
-        CliTestAssertions.AssertOutputContains(result, "config=\"x.json\"");
-        CliTestAssertions.AssertNoError(result);
+        CliTestAssertions.AssertFailure(result);
+        CliTestAssertions.AssertExitCode(result, 2);
+        CliTestAssertions.AssertErrorContains(result, "Unknown option: --config");
+        CliTestAssertions.AssertErrorContains(result, "Run 'test test --help' for more information on specific command options.");
+        CliTestAssertions.AssertErrorContains(result, "Run 'test --version' to show version information.");
+        Assert.True(string.IsNullOrWhiteSpace(result.StandardOutput), $"Expected empty stdout but got: {result.StandardOutput}");
     }
 
     [Fact]

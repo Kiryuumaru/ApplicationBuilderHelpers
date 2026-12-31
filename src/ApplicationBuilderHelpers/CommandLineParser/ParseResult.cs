@@ -15,17 +15,17 @@ internal class ParseResult
     internal bool HelpTokenConsumed { get; set; }
     internal bool VersionSkippedOnPath { get; set; }
 
-    internal HashSet<string> BareOptionOccurrences { get; } = new(StringComparer.Ordinal);
+    internal HashSet<object> BareOptionOccurrences { get; } = [];
 
-    /// <summary>Explicit valued occurrence counts per canonical key. Flags and env fallback never count.</summary>
-    internal Dictionary<string, int> ValuedOptionOccurrenceCounts { get; } = new(StringComparer.Ordinal);
+    /// <summary>Explicit valued occurrence counts per logical option. Flags and env fallback never count.</summary>
+    internal Dictionary<object, int> ValuedOptionOccurrenceCounts { get; } = [];
 
     /// <summary>Adds an option value. Collections accumulate; scalars keep the last value. A later value clears the bare mark.</summary>
     internal void AddOptionValue(SubCommandOptionInfo option, string? value, bool isExplicit = true)
     {
         if (value != null)
         {
-            var key = GetCanonicalOptionKey(option);
+            var key = GetLogicalOptionKey(option);
             if (isExplicit && !option.IsFlag && !option.IsCollection)
             {
                 if (ValuedOptionOccurrenceCounts.TryGetValue(key, out var count))
@@ -37,7 +37,7 @@ internal class ParseResult
             if (!option.IsCollection)
             {
                 foreach (var storedOption in OptionValues.Keys
-                    .Where(o => string.Equals(GetCanonicalOptionKey(o), key, StringComparison.Ordinal))
+                    .Where(o => Equals(GetLogicalOptionKey(o), key))
                     .ToList())
                 {
                     OptionValues.Remove(storedOption);
@@ -53,45 +53,45 @@ internal class ParseResult
         if (value != null)
             OptionValues[option].Add(value);
         else if (!option.IsFlag)
-            BareOptionOccurrences.Add(GetCanonicalOptionKey(option));
+            BareOptionOccurrences.Add(GetLogicalOptionKey(option));
     }
 
     internal static string GetCanonicalOptionKey(SubCommandOptionInfo option) =>
         option.LongName ?? option.ShortName?.ToString() ?? option.Property.Name;
 
+    internal static object GetLogicalOptionKey(SubCommandOptionInfo option)
+    {
+        if (option.GlobalGroupToken is not null)
+            return option.GlobalGroupToken;
+        var property = option.Property;
+        if (property is not null && property.DeclaringType is not null)
+            return (property.DeclaringType, property.Name);
+        return option;
+    }
+
     internal bool TryGetMergedOptionValues(SubCommandOptionInfo option, out List<string> values)
     {
-        var key = GetCanonicalOptionKey(option);
+        var key = GetLogicalOptionKey(option);
         values = [];
         foreach (var (storedOption, storedValues) in OptionValues)
         {
-            if (string.Equals(GetCanonicalOptionKey(storedOption), key, StringComparison.Ordinal))
+            if (Equals(GetLogicalOptionKey(storedOption), key))
                 values.AddRange(storedValues);
         }
         return values.Count != 0;
     }
 
-    internal bool TryGetCanonicalIdentityOption(string canonicalKey, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SubCommandOptionInfo option)
+    internal bool TryGetBindableTargetOption(object logicalKey, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SubCommandOptionInfo option)
     {
-        // Prefer the target command's own copy so global copies report one stable name.
         if (TargetCommand is not null)
         {
-            foreach (var candidate in TargetCommand.AllOptions)
+            foreach (var candidate in TargetCommand.BindableOptions)
             {
-                if (string.Equals(GetCanonicalOptionKey(candidate), canonicalKey, StringComparison.Ordinal))
+                if (Equals(GetLogicalOptionKey(candidate), logicalKey))
                 {
                     option = candidate;
                     return true;
                 }
-            }
-        }
-
-        foreach (var storedOption in OptionValues.Keys)
-        {
-            if (string.Equals(GetCanonicalOptionKey(storedOption), canonicalKey, StringComparison.Ordinal))
-            {
-                option = storedOption;
-                return true;
             }
         }
 

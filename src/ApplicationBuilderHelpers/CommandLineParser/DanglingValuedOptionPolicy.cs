@@ -34,7 +34,7 @@ internal static class DanglingValuedOptionPolicy
             return false;
         foreach (var key in result.BareOptionOccurrences)
         {
-            if (!result.TryGetCanonicalIdentityOption(key, out var option) || option.IsFlag)
+            if (!result.TryGetBindableTargetOption(key, out var option) || option.IsFlag)
                 continue;
             if (option.IsCollection && result.TryGetMergedOptionValues(option, out _))
                 continue;

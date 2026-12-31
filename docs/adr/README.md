@@ -35,6 +35,7 @@ Decision records are immutable. Do not edit a record after it lands.
 | 0022 | Command-Last Dependency Order | Accepted |
 | 0023 | Version Transparent to Live Help Target Resolution | Accepted |
 | 0024 | Parser Defaults for Omitted Options (Option B) | Accepted |
+| 0025 | Pre-Child Option Identity | Accepted |
 
 Suffixed letters (`0004a`/`0004b`) resolve filename collisions. Numbers never shift after landing.
 

@@ -138,8 +138,8 @@ internal sealed class CommandHierarchyBuilder(
         {
             foreach (var globalOption in RootCommand.Options.Where(o => o.IsGlobal))
             {
-                var canonicalKey = ParseResult.GetCanonicalOptionKey(globalOption);
-                if (!result.Options.Any(o => ReferenceEquals(o, globalOption) || string.Equals(ParseResult.GetCanonicalOptionKey(o), canonicalKey, StringComparison.Ordinal)))
+                var logicalKey = ParseResult.GetLogicalOptionKey(globalOption);
+                if (!result.Options.Any(o => ReferenceEquals(o, globalOption) || Equals(ParseResult.GetLogicalOptionKey(o), logicalKey)))
                 {
                     result.Options.Add(globalOption);
                 }
@@ -266,35 +266,55 @@ internal sealed class CommandHierarchyBuilder(
             if (optionInfos.Count == concreteCommands.Count)
             {
                 var firstOption = optionInfos[0].option;
-                var allIdentical = optionInfos.All(oi =>
-                    oi.option.PropertyType == firstOption.PropertyType &&
-                    oi.option.IsRequired == firstOption.IsRequired &&
-                    oi.option.IsSecret == firstOption.IsSecret &&
-                    oi.option.ShortName == firstOption.ShortName &&
-                    oi.option.LongName == firstOption.LongName &&
-                    string.Equals(oi.option.EnvironmentVariable, firstOption.EnvironmentVariable, StringComparison.Ordinal) &&
-                    oi.option.IsCaseSensitive == firstOption.IsCaseSensitive &&
-                    string.Equals(oi.option.Description, firstOption.Description, StringComparison.Ordinal) &&
-                    InitializerValuesEqual(oi.option, firstOption) &&
-                    ArraysEqual(oi.option.ValidValues, firstOption.ValidValues));
+                var allIdentical = optionInfos.All(oi => PromotionSignaturesEqual(oi.option, firstOption));
 
                 if (allIdentical)
                 {
+                    var groupIdentity = new object();
+                    var promotedDeclarations = optionInfos
+                        .Select(oi => (oi.option.Property.DeclaringType, oi.option.Property.Name))
+                        .ToHashSet();
                     foreach (var (option, _) in optionInfos)
                     {
                         option.IsGlobal = true;
                         option.IsInherited = true;
+                        option.GlobalGroupToken = groupIdentity;
+                    }
+                    foreach (var option in RootCommand!.Options.Concat(_allCommands.Values.SelectMany(c => c.Options)))
+                    {
+                        if (option.GlobalGroupToken is null
+                            && promotedDeclarations.Contains((option.Property.DeclaringType, option.Property.Name)))
+                        {
+                            option.GlobalGroupToken = groupIdentity;
+                        }
                     }
 
                     _ = promotedKeys.Add(ParseResult.GetCanonicalOptionKey(firstOption));
 
-                    if (!RootCommand!.Options.Any(o => o.GetDisplayName() == signature))
+                    // Reuse only a promotion-equivalent root declaration; a divergent one stays root-local and gets its own global copy.
+                    var existingRootOption = RootCommand.Options.FirstOrDefault(o => o.GetDisplayName() == signature);
+                    SubCommandOptionInfo promotedCopy;
+                    if (existingRootOption is null)
                     {
-                        var globalOption = CreateGlobalOptionCopy(firstOption);
-                        globalOption.BindTarget = RootCommand;
-                        RootCommand.Options.Add(globalOption);
+                        promotedCopy = CreateGlobalOptionCopy(firstOption);
+                        promotedCopy.BindTarget = RootCommand;
+                        RootCommand.Options.Add(promotedCopy);
                     }
-                    var promotedCopy = RootCommand.Options.First(o => o.GetDisplayName() == signature);
+                    else if (ReferenceEquals(existingRootOption.GlobalGroupToken, groupIdentity)
+                        || PromotionSignaturesEqual(existingRootOption, firstOption))
+                    {
+                        existingRootOption.IsGlobal = true;
+                        existingRootOption.IsInherited = true;
+                        existingRootOption.GlobalGroupToken = groupIdentity;
+                        promotedCopy = existingRootOption;
+                    }
+                    else
+                    {
+                        promotedCopy = CreateGlobalOptionCopy(firstOption);
+                        promotedCopy.BindTarget = RootCommand;
+                        RootCommand.Options.Add(promotedCopy);
+                    }
+                    promotedCopy.GlobalGroupToken = groupIdentity;
                     _ = _globalRegistry.TryAdd(ParseResult.GetCanonicalOptionKey(promotedCopy), promotedCopy);
                 }
             }
@@ -304,6 +324,20 @@ internal sealed class CommandHierarchyBuilder(
             Debug.WriteLine($"[ABH] Global options resolved via legacy promotion fallback (no explicit [CommandOption(IsGlobal=true)] declaration found); promoted {promotedKeys.Count} option(s): {string.Join(",", promotedKeys.OrderBy(k => k, StringComparer.Ordinal))}. Declare the global on a common ancestor for single truth.");
 
         AddBuiltInGlobalOptions();
+    }
+
+    private bool PromotionSignaturesEqual(SubCommandOptionInfo option, SubCommandOptionInfo reference)
+    {
+        return option.PropertyType == reference.PropertyType &&
+            option.IsRequired == reference.IsRequired &&
+            option.IsSecret == reference.IsSecret &&
+            option.ShortName == reference.ShortName &&
+            option.LongName == reference.LongName &&
+            string.Equals(option.EnvironmentVariable, reference.EnvironmentVariable, StringComparison.Ordinal) &&
+            option.IsCaseSensitive == reference.IsCaseSensitive &&
+            string.Equals(option.Description, reference.Description, StringComparison.Ordinal) &&
+            InitializerValuesEqual(option, reference) &&
+            ArraysEqual(option.ValidValues, reference.ValidValues);
     }
 
     private bool InitializerValuesEqual(SubCommandOptionInfo option, SubCommandOptionInfo firstOption)
@@ -443,6 +477,7 @@ internal sealed class CommandHierarchyBuilder(
     {
         var dummyProperty = typeof(SubCommandOptionInfo).GetProperty(nameof(SubCommandOptionInfo.Property))!;
 
+        var helpIdentity = new object();
         var helpOption = new SubCommandOptionInfo
         {
             ShortName = 'h',
@@ -450,15 +485,24 @@ internal sealed class CommandHierarchyBuilder(
             Description = "Show help information",
             IsGlobal = true,
             IsInherited = true,
+            GlobalGroupToken = helpIdentity,
+            IsBuiltInHelp = true,
             OwnerCommand = RootCommand,
             BindTarget = RootCommand,
             Property = dummyProperty,
             PropertyType = typeof(bool)
         };
 
-        if (!RootCommand!.Options.Any(o => o.GetDisplayName() == helpOption.GetDisplayName()))
+        var existingRootHelp = RootCommand!.Options.FirstOrDefault(o => o.GetDisplayName() == helpOption.GetDisplayName());
+        if (existingRootHelp is null)
         {
             RootCommand.Options.Add(helpOption);
+        }
+        else
+        {
+            helpIdentity = existingRootHelp.GlobalGroupToken ?? helpIdentity;
+            existingRootHelp.GlobalGroupToken = helpIdentity;
+            helpOption.GlobalGroupToken = helpIdentity;
         }
 
         foreach (var command in _allCommands.Values)
@@ -474,6 +518,7 @@ internal sealed class CommandHierarchyBuilder(
             {
                 existingHelpOption.IsGlobal = true;
                 existingHelpOption.IsInherited = true;
+                existingHelpOption.GlobalGroupToken = helpIdentity;
             }
         }
     }
@@ -536,10 +581,10 @@ internal sealed class CommandHierarchyBuilder(
     private static void ValidateDuplicateShortNames(SubCommandInfo command)
     {
         var commandName = string.IsNullOrEmpty(command.FullCommandName) ? "<root>" : command.FullCommandName;
-        foreach (var group in command.AllOptions.Where(o => o.ShortName.HasValue).GroupBy(o => o.ShortName!.Value))
+        foreach (var group in command.BindableOptions.Where(o => o.ShortName.HasValue).GroupBy(o => o.ShortName!.Value))
         {
             var distinct = group
-                .GroupBy(ParseResult.GetCanonicalOptionKey, StringComparer.Ordinal)
+                .GroupBy(ParseResult.GetLogicalOptionKey)
                 .Select(g => g.First())
                 .OrderBy(o => o.GetDisplayName(), StringComparer.Ordinal)
                 .ToList();
@@ -568,6 +613,8 @@ internal sealed class CommandHierarchyBuilder(
             IsSecret = original.IsSecret,
             IsGlobal = true,
             IsInherited = true,
+            GlobalGroupToken = original.GlobalGroupToken,
+            IsBuiltInHelp = original.IsBuiltInHelp,
             OwnerCommand = original.OwnerCommand,
             BindTarget = original.BindTarget
         };
