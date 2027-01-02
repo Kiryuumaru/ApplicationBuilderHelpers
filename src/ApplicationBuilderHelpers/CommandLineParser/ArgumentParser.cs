@@ -38,10 +38,10 @@ internal sealed class ArgumentParser
                 }
                 if (IsNumericValue(token) || HelpVersionGateway.IsHelpToken(token) || HelpVersionGateway.IsVersionToken(token))
                     break;
-                // Current node only: globals, then options bindable here. No descendant look-ahead.
+                // Current node only: globals first, except a matching root-local option shadows. No descendant look-ahead.
                 var ownedMatches = OptionScopeAuthority.FindOwnedMatches(result.TargetCommand, token);
                 SubCommandOptionInfo? pathMatched = pathGlobals.Values.FirstOrDefault(o => o.MatchesArgument(token));
-                if (pathMatched == null && ownedMatches.Count == 1)
+                if (ownedMatches.Count == 1 && (pathMatched is null || result.TargetCommand.IsRoot))
                     pathMatched = ownedMatches[0];
                 if (pathMatched == null || ownedMatches.Count > 1)
                     break;
@@ -62,7 +62,7 @@ internal sealed class ArgumentParser
                     consumable = rawConsumable != null && !IsFlagLookingToken(rawConsumable) && !HelpVersionGateway.IsHelpToken(rawConsumable) && !HelpVersionGateway.IsVersionToken(rawConsumable) ? rawConsumable : null;
                 if (!pathMatched.IsFlag && DanglingValuedOptionPolicy.IsBareForm(pathMatched, token) && consumable == null)
                     break;
-                if (FindValuedNotLastToken(result.TargetCommand.AllOptions, token).HasValue)
+                if (FindValuedNotLastToken(result.TargetCommand.BindableOptions, token).HasValue)
                     break;
                 string? pathValue;
                 try
@@ -86,7 +86,7 @@ internal sealed class ArgumentParser
             argIndex++;
         }
 
-        ThrowOnUnbindablePathOption(result, args, argIndex, pathGlobals);
+        ThrowOnUnbindablePathOption(result, args, argIndex);
 
         var leadingMissToken = argIndex < args.Length ? args[argIndex] : null;
         var transparentVersionPrefix = argIndex > 0
@@ -226,7 +226,8 @@ internal sealed class ArgumentParser
     /// <summary>Parses options/arguments at the start index into the result.</summary>
     private static void ParseOptionsAndArguments(string[] args, int startIndex, ParseResult result)
     {
-        var allOptions = result.TargetCommand.AllOptions;
+        // Post-route option matching uses the bindable effective scope.
+        var allOptions = result.TargetCommand.BindableOptions;
         var allArguments = result.TargetCommand.AllArguments;
         var argumentValues = new List<string>();
         var argumentIndex = 0;
@@ -396,7 +397,8 @@ internal sealed class ArgumentParser
                 }
 
                 var clusterNextArg = i + 1 < args.Length ? args[i + 1] : null;
-                if (TryHandleCombinedShortCluster(arg, clusterNextArg, allOptions, result, out var consumedNext))
+                // Syntax expansion stays broad; bindable ambiguity and the post-parse guard enforce target scope.
+                if (TryHandleCombinedShortCluster(arg, clusterNextArg, allOptions, result.TargetCommand.AllOptions, result, out var consumedNext))
                 {
                     if (consumedNext)
                         i++;
@@ -456,6 +458,8 @@ internal sealed class ArgumentParser
                     DidYouMean.WithSuggestion(surplusMessage, subcommandSuggestion), 2, CommandErrorKind.UnknownCommand, result.TargetCommand.FullCommandName);
             }
         }
+
+        ThrowOnUnbindablePathOption(result, args, args.Length);
     }
 
     /// <summary>Records one parsed option occurrence into the result.</summary>
@@ -465,7 +469,7 @@ internal sealed class ArgumentParser
     }
 
     /// <summary>Expands a combined short cluster into occurrences; returns false when not splittable.</summary>
-    private static bool TryHandleCombinedShortCluster(string arg, string? nextArg, List<SubCommandOptionInfo> allOptions, ParseResult result, out bool consumedNext)
+    private static bool TryHandleCombinedShortCluster(string arg, string? nextArg, List<SubCommandOptionInfo> bindableOptions, List<SubCommandOptionInfo> syntaxOptions, ParseResult result, out bool consumedNext)
     {
         consumedNext = false;
 
@@ -474,11 +478,15 @@ internal sealed class ArgumentParser
         if (arg.Length <= 2 || !arg.StartsWith('-') || arg.StartsWith("--", StringComparison.Ordinal) || arg.Contains('=') || IsNumericValue(arg))
             return false;
 
-        var shorts = allOptions.Where(o => o.ShortName.HasValue).ToList();
+        var shorts = syntaxOptions.Where(o => o.ShortName.HasValue).ToList();
         if (shorts.Count == 0)
             return false;
 
         var byShort = shorts.GroupBy(o => o.ShortName!.Value).ToDictionary(g => g.Key, g => g.First());
+        var bindableByShort = bindableOptions
+            .Where(o => o.ShortName.HasValue)
+            .GroupBy(o => o.ShortName!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
         var letters = arg[1..];
 
         for (var k = 0; k < letters.Length; k++)
@@ -500,7 +508,7 @@ internal sealed class ArgumentParser
                         nameOnly = nameOnly[..equals];
                     var fullTokenSuggestion = DidYouMean.SuggestBlamedToken(
                         nameOnly,
-                        DidYouMean.OptionCandidates(allOptions));
+                        DidYouMean.OptionCandidates(bindableOptions));
                     if (fullTokenSuggestion != null
                         && string.Equals(DidYouMean.Normalize(fullTokenSuggestion), DidYouMean.Normalize(nameOnly), StringComparison.Ordinal))
                         throw new CommandException(
@@ -512,7 +520,7 @@ internal sealed class ArgumentParser
 
             if (!member.IsFlag)
             {
-                var violating = FindValuedNotLastLetter(letters, byShort);
+                var violating = FindValuedNotLastLetter(letters, bindableByShort);
                 if (violating.HasValue)
                     throw new CommandException(
                         $"Option '-{violating.Value}' requires a value and must be last in a combined short cluster; use '-{violating.Value} <value>', '-{violating.Value}=<value>', or place it last.",
@@ -638,26 +646,21 @@ internal sealed class ArgumentParser
         result.ArgumentValues[argument].Add(value);
     }
 
-    /// <summary>Rejects a walk-bound option the final target cannot bind. Globals and owned or bindable inherited options pass; root-owned locals walked past do not.</summary>
-    private static void ThrowOnUnbindablePathOption(ParseResult result, string[] args, int argIndex, IReadOnlyDictionary<string, SubCommandOptionInfo> pathGlobals)
+    /// <summary>Rejects a stored option with no logically identical bindable option on the final target.</summary>
+    private static void ThrowOnUnbindablePathOption(ParseResult result, string[] args, int searchEnd)
     {
-        if (result.OptionValues.Count == 0 || result.TargetCommand.IsRoot)
+        // Abstract root defers to RequiresSubcommand; a concrete root checks only bindable options.
+        if (result.OptionValues.Count == 0 || (result.TargetCommand.IsRoot && !result.TargetCommand.HasImplementation))
             return;
         var sentinelIndex = Array.IndexOf(args, "--");
         var end = sentinelIndex < 0 ? args.Length : sentinelIndex;
+        var scanEnd = Math.Min(searchEnd, end);
         foreach (var storedOption in result.OptionValues.Keys.ToList())
         {
-            if (storedOption.IsGlobal)
+            var key = ParseResult.GetLogicalOptionKey(storedOption);
+            if (result.TargetCommand.BindableOptions.Any(o => Equals(ParseResult.GetLogicalOptionKey(o), key)))
                 continue;
-            var key = ParseResult.GetCanonicalOptionKey(storedOption);
-            if (pathGlobals.TryGetValue(key, out var global) && ReferenceEquals(global, storedOption))
-                continue;
-            var targetMatches = result.TargetCommand.AllOptions
-                .Where(o => string.Equals(ParseResult.GetCanonicalOptionKey(o), key, StringComparison.Ordinal))
-                .ToList();
-            if (targetMatches.Count != 0)
-                continue;
-            var blamed = FindWalkedToken(args, Math.Min(argIndex, end), storedOption)
+            var blamed = FindWalkedToken(args, scanEnd, storedOption)
                 ?? (storedOption.LongName != null ? $"--{storedOption.LongName}" : $"-{storedOption.ShortName}");
             var blamedName = blamed;
             var equals = blamedName.IndexOf('=');
@@ -669,13 +672,13 @@ internal sealed class ArgumentParser
                 blamedName = $"-{storedOption.ShortName}";
             var suggestion = DidYouMean.SuggestBlamedToken(
                 blamedName,
-                DidYouMean.OptionCandidates(result.TargetCommand.AllOptions));
+                DidYouMean.OptionCandidates(result.TargetCommand.BindableOptions));
             throw new CommandException(
                 DidYouMean.WithSuggestion($"Unknown option: {blamedName}", suggestion), 2, CommandErrorKind.UnknownOption, result.TargetCommand.FullCommandName);
         }
     }
 
-    /// <summary>First walked token matching the stored option; the consumed value never blames.</summary>
+    /// <summary>First walked token matching the stored option; cluster members blame their short spelling.</summary>
     private static string? FindWalkedToken(string[] args, int end, SubCommandOptionInfo storedOption)
     {
         for (var i = 0; i < end; i++)
@@ -686,6 +689,17 @@ internal sealed class ArgumentParser
                 continue;
             if (storedOption.MatchesArgument(args[i]))
                 return args[i];
+            if (storedOption.ShortName.HasValue
+                && args[i].Length > 2
+                && args[i].StartsWith('-')
+                && !args[i].StartsWith("--", StringComparison.Ordinal)
+                && !args[i].Contains('=')
+                && !IsNumericValue(args[i])
+                && !SingleDashPolicy.IsReservedWord(args[i])
+                && args[i].AsSpan(1).IndexOf(storedOption.ShortName.Value) >= 0)
+            {
+                return $"-{storedOption.ShortName}";
+            }
         }
 
         return null;
@@ -719,13 +733,13 @@ internal sealed class ArgumentParser
     private static string? FindFirstPreSentinelMisuseToken(SubCommandInfo target, string[] args, int argIndex)
     {
         return args.Skip(argIndex).TakeWhile(t => t != "--")
-            .FirstOrDefault(t => IsHelpEqualsOrNegatedToken(t, target.AllOptions) || IsVersionEqualsOrNegatedToken(t, target.AllOptions));
+            .FirstOrDefault(t => IsHelpEqualsOrNegatedToken(t, target.BindableOptions) || IsVersionEqualsOrNegatedToken(t, target.BindableOptions));
     }
 
     /// <summary>Throws the misuse error naming the token, with the command name attached.</summary>
     private static void ThrowOnReservedMisuseToken(SubCommandInfo target, string token)
     {
-        throw IsHelpEqualsOrNegatedToken(token, target.AllOptions)
+        throw IsHelpEqualsOrNegatedToken(token, target.BindableOptions)
             ? HelpMisuseError(token, target.FullCommandName)
             : VersionMisuseError(token, target.FullCommandName);
     }
@@ -745,7 +759,7 @@ internal sealed class ArgumentParser
     /// <summary>Rejects an invalid =-form flag literal on an abstract path; valid literals fall through to RequiresSubcommand.</summary>
     private static void ThrowOnFlagEqualsPreSentinelOption(SubCommandInfo target, string[] args, int argIndex)
     {
-        var allOptions = target.AllOptions;
+        var allOptions = target.BindableOptions;
         var end = PreSentinelEnd(args);
         for (var i = argIndex; i < end; i++)
         {
@@ -776,7 +790,7 @@ internal sealed class ArgumentParser
     /// <summary>Throws on the first unknown pre-separator option on an abstract path.</summary>
     private static void ThrowOnUnknownPreSentinelOption(SubCommandInfo target, string[] args, int argIndex)
     {
-        var allOptions = target.AllOptions;
+        var allOptions = target.BindableOptions;
         var end = PreSentinelEnd(args);
         var tail = args[argIndex..];
         var versionWins = HelpVersionGateway.RequestedVersion(tail)
@@ -885,9 +899,9 @@ internal sealed class ArgumentParser
     /// <summary>Throws on a bare valued option with no consumable neighbor on an abstract path.</summary>
     private static void ThrowOnBareValuedPreSentinelOption(SubCommandInfo target, string[] args, int argIndex)
     {
-        var allOptions = target.AllOptions;
+        var allOptions = target.BindableOptions;
         var end = PreSentinelEnd(args);
-        var satisfiedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var satisfiedKeys = new HashSet<object>();
         for (var i = argIndex; i < end; i++)
         {
             var token = args[i];
@@ -900,7 +914,7 @@ internal sealed class ArgumentParser
                 var equalsMatched = allOptions.FirstOrDefault(o => o.MatchesArgument(token));
                 if (equalsMatched != null && !equalsMatched.IsFlag)
                 {
-                    satisfiedKeys.Add(ParseResult.GetCanonicalOptionKey(equalsMatched));
+                    satisfiedKeys.Add(ParseResult.GetLogicalOptionKey(equalsMatched));
                     try
                     {
                         equalsMatched.ExtractValue(token, null);
@@ -923,12 +937,12 @@ internal sealed class ArgumentParser
                 continue;
             if (!DanglingValuedOptionPolicy.IsBareForm(seen, token))
             {
-                satisfiedKeys.Add(ParseResult.GetCanonicalOptionKey(seen));
+                satisfiedKeys.Add(ParseResult.GetLogicalOptionKey(seen));
                 continue;
             }
             var seenNext = i + 1 < end ? args[i + 1] : null;
             if (seenNext != null && seenNext != "--" && (seen.IsRequired || !IsFlagLookingToken(seenNext)))
-                satisfiedKeys.Add(ParseResult.GetCanonicalOptionKey(seen));
+                satisfiedKeys.Add(ParseResult.GetLogicalOptionKey(seen));
         }
         for (var i = argIndex; i < end; i++)
         {
@@ -949,7 +963,7 @@ internal sealed class ArgumentParser
             var next = i + 1 < end ? args[i + 1] : null;
             if (next != null && next != "--" && (matched.IsRequired || !IsFlagLookingToken(next)))
                 continue;
-            if (!matched.IsRequired && satisfiedKeys.Contains(ParseResult.GetCanonicalOptionKey(matched)))
+            if (!matched.IsRequired && satisfiedKeys.Contains(ParseResult.GetLogicalOptionKey(matched)))
                 continue;
             var message = matched.IsRequired
                 ? $"Missing required option: {matched.GetDisplayName()}"
@@ -959,7 +973,7 @@ internal sealed class ArgumentParser
     }
 
     /// <summary>Records a valued short's satisfaction for the token.</summary>
-    private static void RecordClusterSatisfaction(List<SubCommandOptionInfo> allOptions, string token, string? next, HashSet<string> satisfiedKeys)
+    private static void RecordClusterSatisfaction(List<SubCommandOptionInfo> allOptions, string token, string? next, HashSet<object> satisfiedKeys)
     {
         var byShort = new Dictionary<char, SubCommandOptionInfo>();
         foreach (var option in allOptions)
@@ -977,9 +991,9 @@ internal sealed class ArgumentParser
                 continue;
             var remainder = token[(2 + k)..];
             if (remainder.Length > 0)
-                satisfiedKeys.Add(ParseResult.GetCanonicalOptionKey(member));
+                satisfiedKeys.Add(ParseResult.GetLogicalOptionKey(member));
             else if (next != null && next != "--" && (member.IsRequired || !IsFlagLookingToken(next)))
-                satisfiedKeys.Add(ParseResult.GetCanonicalOptionKey(member));
+                satisfiedKeys.Add(ParseResult.GetLogicalOptionKey(member));
             return;
         }
     }

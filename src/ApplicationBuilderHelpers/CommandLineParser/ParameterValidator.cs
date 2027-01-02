@@ -12,17 +12,17 @@ internal sealed class ParameterValidator
         if (result.ShowHelp || result.ShowVersion)
             return errors;
 
-        var seenOptionKeys = new HashSet<string>(System.StringComparer.Ordinal);
-        foreach (var option in result.TargetCommand.AllOptions)
+        var seenOptionKeys = new HashSet<object>();
+        foreach (var option in result.TargetCommand.BindableOptions)
         {
-            var key = ParseResult.GetCanonicalOptionKey(option);
+            var key = ParseResult.GetLogicalOptionKey(option);
             if (!seenOptionKeys.Add(key))
                 continue;
 
             if (option.IsFlag || option.IsCollection)
                 continue;
 
-            if (!result.TryGetCanonicalIdentityOption(key, out var canonical))
+            if (!result.TryGetBindableTargetOption(key, out var canonical))
                 continue;
 
             if (canonical.IsFlag || canonical.IsCollection)
@@ -43,15 +43,16 @@ internal sealed class ParameterValidator
         var errors = new List<string>();
         if (!result.ShowHelp)
         {
-            var seenOptionKeys = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach (var option in result.TargetCommand.AllOptions.Where(o => o.IsRequired))
+            var seenOptionKeys = new HashSet<object>();
+            foreach (var option in result.TargetCommand.BindableOptions.Where(o => o.IsRequired))
             {
-                if (!seenOptionKeys.Add(ParseResult.GetCanonicalOptionKey(option)))
+                var key = ParseResult.GetLogicalOptionKey(option);
+                if (!seenOptionKeys.Add(key))
                     continue;
 
                 if (!result.TryGetMergedOptionValues(option, out _))
                 {
-                    if (!result.BareOptionOccurrences.Contains(ParseResult.GetCanonicalOptionKey(option))
+                    if (!result.BareOptionOccurrences.Contains(key)
                         && EnvVarFallback.Apply(result, option, requiredOnly: true))
                         continue;
 
@@ -59,7 +60,7 @@ internal sealed class ParameterValidator
                     continue;
                 }
 
-                if (result.BareOptionOccurrences.Contains(ParseResult.GetCanonicalOptionKey(option)))
+                if (result.BareOptionOccurrences.Contains(key))
                 {
                     errors.Add($"Missing required option: {option.GetDisplayName()}");
                 }
@@ -68,10 +69,10 @@ internal sealed class ParameterValidator
 
         if (!result.ShowHelp && !result.ShowVersion)
         {
-            var seenOptionalBareKeys = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach (var option in result.TargetCommand.AllOptions.Where(o => !o.IsRequired && !o.IsFlag))
+            var seenOptionalBareKeys = new HashSet<object>();
+            foreach (var option in result.TargetCommand.BindableOptions.Where(o => !o.IsRequired && !o.IsFlag))
             {
-                var key = ParseResult.GetCanonicalOptionKey(option);
+                var key = ParseResult.GetLogicalOptionKey(option);
                 if (!seenOptionalBareKeys.Add(key))
                     continue;
 

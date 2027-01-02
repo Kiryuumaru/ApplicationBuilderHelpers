@@ -64,3 +64,15 @@ Per Curie (caller-provided): System.CommandLine recursive option propagation, Sp
 - Lazy (`yield`/LINQ), custom, or unordered `IEnumerable`-implementing collection initializers stay command-local under automatic promotion, so no root-owned global copy is created for them.
 - "Collections stay exempt and accumulate" in `docs/advanced.md#global-options` describes duplicate/repeat semantics under strict mode, not a promotion exclusion. A collection option still promotes when its captured initializer values match under the boundary above.
 - Deferred follow-up: `CloneIfArray` deliberately remains array-only in this PR. The snapshot sites (`TypedCommandHolder.cs:71`, `CommandHierarchyBuilder.cs:417`, `OptionDefaultResolver.cs:472`) retain a `List<T>` reference rather than a cloned list. This is safe to sequence later because binding replaces collection values with new instances, and this diff introduces no new mutation path.
+
+> **Updated by ADR-0025 (#793):** the canonical-key identity and merge described
+> in Decision and Hardening #482 above is superseded by logical option identity.
+> `GetLogicalOptionKey` distinguishes promoted-global groups, inherited/shared
+> property declarations, and the same option definition; `GetCanonicalOptionKey`
+> remains for naming, display, ordering, and registry/matching keys only. Target
+> option consumers use `SubCommandInfo.BindableOptions` for property
+> bindability, including concrete-root shadow rules in ADR-0025. The historical
+> lines above remain as the pre-#793 record. Current behavior lives in
+> [Advanced Topics](../advanced.md#global-options) and
+> [Commands](../commands.md#option-settings), then
+> [ADR-0025](0025-pre-child-option-identity.md).

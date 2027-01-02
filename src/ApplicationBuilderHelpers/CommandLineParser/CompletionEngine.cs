@@ -41,7 +41,7 @@ internal static class CompletionEngine
             {
                 var namePart = partial[..equals];
                 var valuePrefix = partial[(equals + 1)..];
-                var option = FindOption(target.AllOptions, namePart);
+                var option = FindOption(target.BindableOptions, namePart);
                 if (option?.IsFlag == true)
                     return [];
                 return CompleteValidValues(option?.ValidValues, option?.IsSecret == true, valuePrefix, partial[..(equals + 1)]);
@@ -50,7 +50,7 @@ internal static class CompletionEngine
             if (remaining.Length > 0 && string.IsNullOrEmpty(partial))
             {
                 var previous = remaining[^1];
-                var option = FindOption(target.AllOptions, previous);
+                var option = FindOption(target.BindableOptions, previous);
                 if (option != null && !option.IsFlag)
                     return CompleteValidValues(option.ValidValues, option.IsSecret, string.Empty, string.Empty);
             }
@@ -58,7 +58,7 @@ internal static class CompletionEngine
             if (!string.IsNullOrEmpty(partial) && remaining.Length > 0)
             {
                 var previous = remaining[^1];
-                var option = FindOption(target.AllOptions, previous);
+                var option = FindOption(target.BindableOptions, previous);
                 if (option != null && !option.IsFlag && !previous.Contains('='))
                     return CompleteValidValues(option.ValidValues, option.IsSecret, partial, string.Empty);
             }
@@ -67,7 +67,7 @@ internal static class CompletionEngine
             {
                 var prefix = partial;
                 var names = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var option in target.AllOptions)
+                foreach (var option in target.BindableOptions)
                 {
                     if (option.LongName != null)
                     {

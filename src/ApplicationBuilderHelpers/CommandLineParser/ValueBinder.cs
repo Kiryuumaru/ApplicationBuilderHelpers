@@ -14,18 +14,17 @@ internal sealed class ValueBinder(
     {
         var errors = new List<string>();
 
-        foreach (var option in result.TargetCommand.AllOptions.Where(o => !string.IsNullOrEmpty(o.EnvironmentVariable)))
+        foreach (var option in result.TargetCommand.BindableOptions.Where(o => !string.IsNullOrEmpty(o.EnvironmentVariable)))
         {
             EnvVarFallback.Apply(result, option, requiredOnly: false);
         }
 
         foreach (var group in result.OptionValues
-            .OrderBy(entry => ParseResult.GetCanonicalOptionKey(entry.Key), StringComparer.Ordinal)
-            .GroupBy(entry => ParseResult.GetCanonicalOptionKey(entry.Key), StringComparer.Ordinal))
+            .GroupBy(entry => ParseResult.GetLogicalOptionKey(entry.Key))
+            .OrderBy(group => ParseResult.GetCanonicalOptionKey(group.First().Key), StringComparer.Ordinal))
         {
-            var option = group.First().Key;
-            if (result.TryGetCanonicalIdentityOption(group.Key, out var canonical))
-                option = canonical;
+            if (!result.TryGetBindableTargetOption(group.Key, out var option))
+                continue;
             var values = group.SelectMany(entry => entry.Value).ToList();
             if (values.Count == 0) continue;
 
@@ -46,17 +45,15 @@ internal sealed class ValueBinder(
     {
         var command = result.TargetCommand.Command!;
 
-        foreach (var option in result.TargetCommand.AllOptions.Where(o => !string.IsNullOrEmpty(o.EnvironmentVariable)))
+        foreach (var option in result.TargetCommand.BindableOptions.Where(o => !string.IsNullOrEmpty(o.EnvironmentVariable)))
         {
             EnvVarFallback.Apply(result, option, requiredOnly: false);
         }
 
         foreach (var group in result.OptionValues.GroupBy(
-            entry => ParseResult.GetCanonicalOptionKey(entry.Key),
-            StringComparer.Ordinal))
+            entry => ParseResult.GetLogicalOptionKey(entry.Key)))
         {
-            var canonicalKey = group.Key;
-            if (!result.TryGetCanonicalIdentityOption(canonicalKey, out var option))
+            if (!result.TryGetBindableTargetOption(group.Key, out var option))
                 continue;
             var values = group.SelectMany(entry => entry.Value).ToList();
             if (values.Count == 0) continue;
@@ -120,10 +117,10 @@ internal sealed class ValueBinder(
 
     private void ApplyOmittedOptionDefaults(ParseResult result, ICommand command)
     {
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var option in result.TargetCommand.AllOptions)
+        var seenKeys = new HashSet<object>();
+        foreach (var option in result.TargetCommand.BindableOptions)
         {
-            var key = ParseResult.GetCanonicalOptionKey(option);
+            var key = ParseResult.GetLogicalOptionKey(option);
             if (!seenKeys.Add(key))
                 continue;
             if (result.BareOptionOccurrences.Contains(key))

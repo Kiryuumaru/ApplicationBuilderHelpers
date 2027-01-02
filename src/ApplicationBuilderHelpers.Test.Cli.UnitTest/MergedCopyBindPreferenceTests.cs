@@ -115,6 +115,16 @@ public sealed class MergedCopyBindPreferenceTests
         }
     }
 
+    private abstract class LogicalIdentityBase
+    {
+        [CommandOption("shared", Description = "Shared declaration property.")]
+        public string? Shared { get; set; }
+    }
+
+    private sealed class LogicalIdentityDerived : LogicalIdentityBase
+    {
+    }
+
     [Fact]
     public async Task D1_SecretValue_NeverEchoesUnderNonSecretCopy()
     {
@@ -171,29 +181,74 @@ public sealed class MergedCopyBindPreferenceTests
         var result = new ParseResult { TargetCommand = target };
         result.OptionValues[storedCopy] = ["json"];
 
-        Assert.True(result.TryGetCanonicalIdentityOption("token", out var resolved));
+        var logicalKey = ParseResult.GetLogicalOptionKey(targetCopy);
+        Assert.Equal(logicalKey, ParseResult.GetLogicalOptionKey(storedCopy));
+        Assert.True(result.TryGetBindableTargetOption(logicalKey, out var resolved));
         Assert.Same(targetCopy, resolved);
     }
 
     [Fact]
-    public void D1_IdentityReader_FallsBackToEncounterOrder()
+    public void D1_BindableTargetOption_MergesStoredValuesByLogicalKeyWithoutStoredFallback()
     {
         var prop = typeof(SharedTagsAlphaCommand).GetProperty(nameof(SharedTagsAlphaCommand.Tags))!;
         var first = new SubCommandOptionInfo { Property = prop, PropertyType = typeof(string[]), LongName = "tags" };
         var second = new SubCommandOptionInfo { Property = prop, PropertyType = typeof(string[]), LongName = "tags" };
         var target = new SubCommandInfo { CommandParts = ["sharedtags", "alpha"] };
+        target.Options.Add(first);
 
         var result = new ParseResult { TargetCommand = target };
         result.OptionValues[first] = ["a"];
         result.OptionValues[second] = ["b"];
 
-        Assert.True(result.TryGetCanonicalIdentityOption("tags", out var resolved));
+        var logicalKey = ParseResult.GetLogicalOptionKey(first);
+        Assert.Equal(logicalKey, ParseResult.GetLogicalOptionKey(second));
+        Assert.True(result.TryGetBindableTargetOption(logicalKey, out var resolved));
         Assert.Same(first, resolved);
 
         Assert.True(result.TryGetMergedOptionValues(first, out var merged));
         Assert.Equal(["a", "b"], merged);
 
-        Assert.False(result.TryGetCanonicalIdentityOption("missing", out _));
+        Assert.False(result.TryGetBindableTargetOption(new object(), out _));
+
+        var storedOnly = new ParseResult { TargetCommand = new SubCommandInfo { CommandParts = ["sharedtags", "alpha"] } };
+        storedOnly.OptionValues[first] = ["a"];
+        Assert.False(storedOnly.TryGetBindableTargetOption(logicalKey, out _));
+    }
+
+    [Fact]
+    public void LogicalIdentity_DistinctLocalDeclarationsWithSamePropertyName_Differ()
+    {
+        var alphaProperty = typeof(SecDivAlphaCommand).GetProperty(nameof(SecDivAlphaCommand.Token))!;
+        var betaProperty = typeof(SecDivBetaCommand).GetProperty(nameof(SecDivBetaCommand.Token))!;
+        var alphaOption = new SubCommandOptionInfo { Property = alphaProperty, PropertyType = typeof(string), LongName = "token" };
+        var betaOption = new SubCommandOptionInfo { Property = betaProperty, PropertyType = typeof(string), LongName = "token" };
+
+        Assert.NotEqual(ParseResult.GetLogicalOptionKey(alphaOption), ParseResult.GetLogicalOptionKey(betaOption));
+    }
+
+    [Fact]
+    public void LogicalIdentity_SameInheritedDeclaration_CopiesMatch()
+    {
+        var baseProperty = typeof(LogicalIdentityBase).GetProperty(nameof(LogicalIdentityBase.Shared))!;
+        var derivedProperty = typeof(LogicalIdentityDerived).GetProperty(nameof(LogicalIdentityBase.Shared))!;
+        var baseOption = new SubCommandOptionInfo { Property = baseProperty, PropertyType = typeof(string), LongName = "shared" };
+        var derivedOption = new SubCommandOptionInfo { Property = derivedProperty, PropertyType = typeof(string), LongName = "shared" };
+
+        Assert.Equal(typeof(LogicalIdentityBase), derivedProperty.DeclaringType);
+        Assert.Equal(ParseResult.GetLogicalOptionKey(baseOption), ParseResult.GetLogicalOptionKey(derivedOption));
+    }
+
+    [Fact]
+    public void LogicalIdentity_PromotedGroupToken_MatchesAcrossDistinctDeclarations()
+    {
+        var groupToken = new object();
+        var alphaProperty = typeof(SecDivAlphaCommand).GetProperty(nameof(SecDivAlphaCommand.Token))!;
+        var betaProperty = typeof(SecDivBetaCommand).GetProperty(nameof(SecDivBetaCommand.Token))!;
+        var alphaOption = new SubCommandOptionInfo { Property = alphaProperty, PropertyType = typeof(string), LongName = "token", GlobalGroupToken = groupToken };
+        var betaOption = new SubCommandOptionInfo { Property = betaProperty, PropertyType = typeof(string), LongName = "token", GlobalGroupToken = groupToken };
+
+        Assert.Same(groupToken, ParseResult.GetLogicalOptionKey(alphaOption));
+        Assert.Equal(ParseResult.GetLogicalOptionKey(alphaOption), ParseResult.GetLogicalOptionKey(betaOption));
     }
 
     [Fact]

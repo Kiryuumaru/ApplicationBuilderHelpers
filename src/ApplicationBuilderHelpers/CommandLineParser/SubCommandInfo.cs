@@ -29,43 +29,54 @@ internal class SubCommandInfo
 
     public List<SubCommandArgumentInfo> Arguments { get; set; } = [];
 
-    public List<SubCommandOptionInfo> AllOptions
+    public List<SubCommandOptionInfo> AllOptions => BuildOptions(bindableOnly: false);
+
+    /// <summary>Scope options whose declared property can bind to this command; built-in help stays visible.</summary>
+    public List<SubCommandOptionInfo> BindableOptions => BuildOptions(bindableOnly: true);
+
+    private List<SubCommandOptionInfo> BuildOptions(bool bindableOnly)
     {
-        get
+        var allOptions = new List<SubCommandOptionInfo>();
+        var seen = new HashSet<SubCommandOptionInfo>();
+        var targetType = Command?.GetType();
+        foreach (var option in Options)
         {
-            var allOptions = new List<SubCommandOptionInfo>();
-            var seen = new HashSet<SubCommandOptionInfo>();
-            foreach (var option in Options)
+            if (bindableOnly && !IsBindableTo(option, targetType))
+                continue;
+            if (seen.Add(option))
+                allOptions.Add(option);
+        }
+        var current = Parent;
+        while (current != null)
+        {
+            foreach (var option in current.Options.Where(o => o.IsGlobal || o.IsInherited))
             {
+                if (bindableOnly)
+                {
+                    if (!IsBindableTo(option, targetType))
+                        continue;
+                }
+                else if (!option.IsGlobal && !IsBindableTo(option, targetType))
+                {
+                    continue;
+                }
                 if (seen.Add(option))
                     allOptions.Add(option);
             }
-            var current = Parent;
-            var leafType = Command?.GetType();
-            while (current != null)
-            {
-                foreach (var option in current.Options.Where(o => o.IsGlobal || o.IsInherited))
-                {
-                    if (!option.IsGlobal && !IsBindableTo(option, leafType))
-                        continue;
-                    if (seen.Add(option))
-                        allOptions.Add(option);
-                }
-                current = current.Parent;
-            }
-            return allOptions;
+            current = current.Parent;
         }
+        return allOptions;
     }
 
-    private static bool IsBindableTo(SubCommandOptionInfo option, Type? leafType)
+    private static bool IsBindableTo(SubCommandOptionInfo option, Type? targetType)
     {
-        // Unknown scope is permissive; otherwise the declaring type must fit the leaf.
-        if (leafType == null)
+        // Unknown scope is permissive; built-in help uses an unbound placeholder property.
+        if (option.IsBuiltInHelp || targetType == null)
             return true;
         var declaringType = option.Property.DeclaringType;
         if (declaringType == null)
             return true;
-        return declaringType.IsAssignableFrom(leafType);
+        return declaringType.IsAssignableFrom(targetType);
     }
 
     public List<SubCommandArgumentInfo> AllArguments
